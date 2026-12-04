@@ -1,0 +1,26 @@
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.hypothesis/
+.ruff_cache/
+.mypy_cache/
+
+# Rust / Maturin
+target/
+*.so
+*.dylib
+*.pyd
+
+# Generated runtime outputs
+artifacts/
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/

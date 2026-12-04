@@ -1,0 +1,27 @@
+{
+  "primary_order_book": {
+    "bond_id": "SEBI-NCD-AAA-2029",
+    "issue_size": 500.0,
+    "bids": [
+      { "bidder_id": "SBI_MF", "bid_price": 101.40, "quantity": 95.0 },
+      { "bidder_id": "HDFC_LIFE", "bid_price": 101.10, "quantity": 120.0 },
+      { "bidder_id": "ICICI_PRU", "bid_price": 100.80, "quantity": 110.0 },
+      { "bidder_id": "NIPPON_DEBT", "bid_price": 100.55, "quantity": 105.0 },
+      { "bidder_id": "KOTAK_TREASURY", "bid_price": 100.25, "quantity": 130.0 },
+      { "bidder_id": "AXIS_BANK_AFS", "bid_price": 99.90, "quantity": 140.0 },
+      { "bidder_id": "BAJAJ_ALLIANZ", "bid_price": 99.50, "quantity": 160.0 },
+      { "bidder_id": "BANDHAN_AMC", "bid_price": 99.10, "quantity": 120.0 }
+    ]
+  },
+  "rfq_quote_request": {
+    "bond_id": "SEBI-NCD-AAA-2029",
+    "side": "BUY",
+    "mid_price": 100.625,
+    "trade_size": 25.0,
+    "adv_liquidity": 120.0,
+    "num_dealers": 5,
+    "inventory_units": 12.0,
+    "risk_aversion_gamma": 0.0006,
+    "sensitivity_k": 3.4
+  }
+}

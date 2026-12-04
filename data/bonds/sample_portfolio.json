@@ -1,0 +1,193 @@
+{
+  "bonds": [
+    {
+      "bond_id": "IN-GSEC-718-2033",
+      "issuer": "Government of India",
+      "currency": "INR",
+      "rating": "SOV",
+      "issue_date": "2023-08-14",
+      "maturity_date": "2033-08-14",
+      "coupon_rate": 0.0718,
+      "frequency": 2,
+      "day_count": "30E/360",
+      "business_day_convention": "SEBI_NCD",
+      "calendar": "INDIA_RBI",
+      "credit_spread_bps": 0.0
+    },
+    {
+      "bond_id": "SEBI-NCD-AAA-2029",
+      "issuer": "HDFC Credila Financial Services",
+      "currency": "INR",
+      "rating": "AAA",
+      "issue_date": "2023-10-15",
+      "maturity_date": "2029-10-15",
+      "coupon_rate": 0.0835,
+      "frequency": 2,
+      "day_count": "ACT/ACT_SEBI",
+      "business_day_convention": "SEBI_NCD",
+      "calendar": "INDIA_RBI"
+    },
+    {
+      "bond_id": "PTC-AMORT-2028",
+      "issuer": "Yubi Northern Arc PTC Trust",
+      "currency": "INR",
+      "rating": "AA",
+      "issue_date": "2026-06-15",
+      "maturity_date": "2028-06-15",
+      "coupon_rate": 0.0940,
+      "frequency": 2,
+      "day_count": "ACT/365F",
+      "business_day_convention": "SEBI_NCD",
+      "calendar": "INDIA_RBI",
+      "amortization_schedule": [
+        { "payment_date": "2026-12-15", "principal_fraction": 0.25 },
+        { "payment_date": "2027-06-15", "principal_fraction": 0.25 },
+        { "payment_date": "2027-12-15", "principal_fraction": 0.25 },
+        { "payment_date": "2028-06-15", "principal_fraction": 0.25 }
+      ]
+    },
+    {
+      "bond_id": "CALL-STEPUP-TIER2-2032",
+      "issuer": "IndusInd Tier-2 Capital",
+      "currency": "INR",
+      "rating": "AA+",
+      "issue_date": "2024-06-20",
+      "maturity_date": "2032-06-20",
+      "coupon_rate": 0.0860,
+      "frequency": 2,
+      "day_count": "ACT/ACT_SEBI",
+      "business_day_convention": "SEBI_NCD",
+      "calendar": "INDIA_RBI",
+      "option_vol_annual": 0.012,
+      "step_coupons": [
+        { "effective_date": "2028-06-20", "coupon_rate": 0.0935 }
+      ],
+      "call_schedule": [
+        { "effective_date": "2028-06-20", "strike_clean_price": 100.0 },
+        { "effective_date": "2030-06-20", "strike_clean_price": 100.0 }
+      ]
+    },
+    {
+      "bond_id": "PUTTABLE-CORP-2030",
+      "issuer": "Piramal Capital NCD",
+      "currency": "INR",
+      "rating": "AA",
+      "issue_date": "2025-03-10",
+      "maturity_date": "2030-03-10",
+      "coupon_rate": 0.0875,
+      "frequency": 2,
+      "day_count": "ACT/ACT_SEBI",
+      "business_day_convention": "SEBI_NCD",
+      "calendar": "INDIA_RBI",
+      "option_vol_annual": 0.012,
+      "put_schedule": [
+        { "effective_date": "2028-03-10", "strike_clean_price": 100.0 }
+      ]
+    },
+    {
+      "bond_id": "FRN-CAPPED-2029",
+      "issuer": "REC Limited Floating",
+      "currency": "INR",
+      "rating": "AAA",
+      "issue_date": "2025-09-15",
+      "maturity_date": "2029-09-15",
+      "coupon_rate": 0.0725,
+      "frequency": 4,
+      "day_count": "ACT/365F",
+      "business_day_convention": "MODIFIED_FOLLOWING",
+      "calendar": "INDIA_RBI",
+      "floating_terms": {
+        "spread_bps": 115.0,
+        "floor_rate": 0.0650,
+        "cap_rate": 0.0950,
+        "last_fixing_rate": 0.0670
+      }
+    },
+    {
+      "bond_id": "TBILL-ZERO-2027",
+      "issuer": "Government of India 364D T-Bill",
+      "currency": "INR",
+      "rating": "SOV",
+      "issue_date": "2026-09-01",
+      "maturity_date": "2027-08-31",
+      "coupon_rate": 0.0,
+      "frequency": 0,
+      "day_count": "ACT/365F",
+      "business_day_convention": "PRECEDING",
+      "calendar": "INDIA_RBI"
+    },
+    {
+      "bond_id": "STUB-ICMA-CORP-2030",
+      "issuer": "Tata Capital Eurobond",
+      "currency": "USD",
+      "rating": "AA+",
+      "issue_date": "2026-04-20",
+      "first_coupon_date": "2026-07-15",
+      "maturity_date": "2030-07-15",
+      "coupon_rate": 0.0610,
+      "frequency": 2,
+      "day_count": "ACT/ACT_ICMA",
+      "business_day_convention": "MODIFIED_FOLLOWING",
+      "calendar": "US_SIFMA",
+      "stub_type": "SHORT_FRONT",
+      "sebi_scheduled_ytp": false
+    },
+    {
+      "bond_id": "EXDIV-GILT-2029",
+      "issuer": "UK / India Ex-Div Reference Bond",
+      "currency": "INR",
+      "rating": "SOV",
+      "issue_date": "2024-12-10",
+      "maturity_date": "2029-12-10",
+      "coupon_rate": 0.0750,
+      "frequency": 2,
+      "day_count": "ACT/ACT_ICMA",
+      "business_day_convention": "UNADJUSTED",
+      "calendar": "WEEKEND_ONLY",
+      "ex_dividend_days": 10
+    },
+    {
+      "bond_id": "DISTRESSED-HY-2028",
+      "issuer": "High-Yield Restructured Debenture",
+      "currency": "INR",
+      "rating": "BBB-",
+      "issue_date": "2024-05-01",
+      "maturity_date": "2028-05-01",
+      "coupon_rate": 0.1150,
+      "frequency": 2,
+      "day_count": "ACT/365F",
+      "business_day_convention": "SEBI_NCD",
+      "calendar": "INDIA_RBI",
+      "market_clean_price": 64.50
+    },
+    {
+      "bond_id": "NEG-YIELD-EURO-2028",
+      "issuer": "Bund Reference Note",
+      "currency": "EUR",
+      "rating": "SOV",
+      "issue_date": "2023-11-15",
+      "maturity_date": "2028-11-15",
+      "coupon_rate": 0.0100,
+      "frequency": 1,
+      "day_count": "ACT/ACT_ICMA",
+      "business_day_convention": "MODIFIED_FOLLOWING",
+      "calendar": "TARGET2",
+      "market_clean_price": 104.25,
+      "sebi_scheduled_ytp": false
+    },
+    {
+      "bond_id": "EOM-STICKY-2031",
+      "issuer": "Power Finance Corp Sticky EOM",
+      "currency": "INR",
+      "rating": "AAA",
+      "issue_date": "2024-02-29",
+      "maturity_date": "2031-02-28",
+      "coupon_rate": 0.0790,
+      "frequency": 2,
+      "day_count": "ACT/ACT_SEBI",
+      "business_day_convention": "SEBI_NCD",
+      "calendar": "INDIA_RBI",
+      "end_of_month": true
+    }
+  ]
+}

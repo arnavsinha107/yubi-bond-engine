@@ -1,0 +1,33 @@
+{
+  "curve": {
+    "curve_id": "INR_FBIL_GSEC_20261204",
+    "as_of_date": "2026-12-04",
+    "currency": "INR",
+    "interpolation": "LOG_LINEAR_DF",
+    "nodes": [
+      { "tenor_years": 0.25, "rate": 0.0642, "instrument": "deposit", "frequency": 1 },
+      { "tenor_years": 0.50, "rate": 0.0655, "instrument": "deposit", "frequency": 1 },
+      { "tenor_years": 1.00, "rate": 0.0668, "instrument": "par_bond", "frequency": 2 },
+      { "tenor_years": 2.00, "rate": 0.0679, "instrument": "par_bond", "frequency": 2 },
+      { "tenor_years": 3.00, "rate": 0.0688, "instrument": "par_bond", "frequency": 2 },
+      { "tenor_years": 5.00, "rate": 0.0702, "instrument": "par_bond", "frequency": 2 },
+      { "tenor_years": 7.00, "rate": 0.0714, "instrument": "par_bond", "frequency": 2 },
+      { "tenor_years": 10.0, "rate": 0.0724, "instrument": "par_bond", "frequency": 2 },
+      { "tenor_years": 15.0, "rate": 0.0736, "instrument": "par_bond", "frequency": 2 },
+      { "tenor_years": 30.0, "rate": 0.0744, "instrument": "par_bond", "frequency": 2 }
+    ]
+  },
+  "fimmda_spreads": {
+    "as_of_date": "2026-12-04",
+    "tenors": [1.0, 2.0, 3.0, 5.0, 7.0, 10.0],
+    "spreads_bps_by_rating": {
+      "SOV":  [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+      "AAA":  [48.0, 54.0, 60.0, 66.0, 70.0, 74.0],
+      "AA+":  [72.0, 80.0, 88.0, 96.0, 104.0, 110.0],
+      "AA":   [98.0, 110.0, 122.0, 134.0, 144.0, 152.0],
+      "A+":   [165.0, 180.0, 195.0, 215.0, 230.0, 245.0],
+      "A":    [225.0, 245.0, 265.0, 290.0, 310.0, 330.0],
+      "BBB-": [410.0, 440.0, 475.0, 510.0, 545.0, 580.0]
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "curve": {
+    "curve_id": "USD_SOFR_TREASURY_20261204",
+    "as_of_date": "2026-12-04",
+    "currency": "USD",
+    "interpolation": "MONOTONE_CUBIC",
+    "nodes": [
+      { "tenor_years": 0.25, "rate": 0.0415, "instrument": "deposit", "frequency": 1 },
+      { "tenor_years": 0.50, "rate": 0.0410, "instrument": "deposit", "frequency": 1 },
+      { "tenor_years": 1.00, "rate": 0.0402, "instrument": "par_bond", "frequency": 2 },
+      { "tenor_years": 2.00, "rate": 0.0398, "instrument": "par_bond", "frequency": 2 },
+      { "tenor_years": 5.00, "rate": 0.0412, "instrument": "par_bond", "frequency": 2 },
+      { "tenor_years": 10.0, "rate": 0.0430, "instrument": "par_bond", "frequency": 2 },
+      { "tenor_years": 30.0, "rate": 0.0452, "instrument": "par_bond", "frequency": 2 }
+    ]
+  }
+}

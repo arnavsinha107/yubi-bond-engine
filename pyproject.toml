@@ -1,0 +1,60 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "yubi-bond-engine"
+version = "1.0.0"
+description = "Deterministic high-throughput hybrid Rust + Python bond pricing, SEBI/FIMMDA analytics & demand elasticity engine"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "pydantic>=2.9",
+    "polars>=1.12",
+    "pyarrow>=17.0",
+    "numpy>=2.0",
+    "scipy>=1.14",
+    "rich>=13.9",
+    "typer>=0.12",
+    "fastapi>=0.115",
+    "uvicorn>=0.32",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "hypothesis>=6.115",
+    "QuantLib==1.44",
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "httpx>=0.27",
+    "maturin>=1.7",
+]
+
+[project.scripts]
+bond-engine = "bond_engine.cli:app"
+
+[tool.maturin]
+python-source = "src"
+module-name = "bond_engine._core"
+features = ["extension-module"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/bond_engine/reporting/dashboard.py" = ["E501"]
+"src/bond_engine/ui/webapp.py" = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.mypy]
+python_version = "3.12"
+strict = false
+ignore_missing_imports = true
