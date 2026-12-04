@@ -14,7 +14,7 @@ from bond_engine._core import (
     solve_ytm,
 )
 from bond_engine.conventions.calendars import advance_business_days, year_fraction
-from bond_engine.curves.term_structure import DiscountCurve, resolve_fimmda_spread_bps
+from bond_engine.curves.term_structure import DiscountCurve, resolve_fimmda_spread_bps, shift_curve
 from bond_engine.domain.models import (
     AuditPricingResult,
     BondAnalyticsResult,
@@ -36,10 +36,12 @@ class BondPricingEngine:
         curve: DiscountCurve,
         valuation_date: date,
         *,
+        projection_curve: DiscountCurve | None = None,
         fimmda_matrix: FimmdaSpreadMatrix | None = None,
         krd_tenors: tuple[float, ...] = DEFAULT_KRD_TENORS,
     ) -> None:
         self.curve = curve
+        self.projection_curve = projection_curve or curve
         self.valuation_date = valuation_date
         self.fimmda_matrix = fimmda_matrix
         self.krd_tenors = krd_tenors
@@ -52,7 +54,7 @@ class BondPricingEngine:
             term,
             self.valuation_date,
             settlement_date=settle,
-            index_curve=self.curve,
+            index_curve=self.projection_curve,
         )
 
     def price_audit_exact(
@@ -274,7 +276,6 @@ class BondPricingEngine:
                         call_added = True
                         break
                     else:
-                        # Mid-period call: include accrued interest up to call date
                         acc_dcf = year_fraction(
                             cf.accrual_start,
                             entry.effective_date,
@@ -493,3 +494,73 @@ class BondPricingEngine:
             }
         )
         return df, total_dirty, total_dv01
+
+    def analyze_dual_curve_frn_basis(
+        self,
+        term: BondTermSheet,
+        *,
+        bump_bps: float = 1.0,
+    ) -> dict[str, float]:
+        """
+        Decomposes Floating-Rate Note sensitivity across independent Discount (OIS)
+        and Projection (IBOR/MIBOR) curves:
+        - `discount_dv01_per_100`: sensitivity to +1bp shift in OIS discount curve alone.
+        - `projection_dv01_per_100`: sensitivity to +1bp shift in forward projection curve alone.
+        - `net_parallel_dv01_per_100`: net DV01 under simultaneous +1bp macro shock
+          (cancels to ~time-to-next-reset!).
+        - `basis_dv01_per_100`: sensitivity to +1bp widening of (Projection - Discount) basis.
+        """
+        base = self.price_single(term)
+
+        disc_up = BondPricingEngine(
+            shift_curve(self.curve, parallel_bps=bump_bps),
+            self.valuation_date,
+            projection_curve=self.projection_curve,
+            fimmda_matrix=self.fimmda_matrix,
+        ).price_single(term)
+        disc_dn = BondPricingEngine(
+            shift_curve(self.curve, parallel_bps=-bump_bps),
+            self.valuation_date,
+            projection_curve=self.projection_curve,
+            fimmda_matrix=self.fimmda_matrix,
+        ).price_single(term)
+        discount_dv01 = (disc_dn.dirty_price - disc_up.dirty_price) / (2.0 * bump_bps)
+
+        proj_up = BondPricingEngine(
+            self.curve,
+            self.valuation_date,
+            projection_curve=shift_curve(self.projection_curve, parallel_bps=bump_bps),
+            fimmda_matrix=self.fimmda_matrix,
+        ).price_single(term)
+        proj_dn = BondPricingEngine(
+            self.curve,
+            self.valuation_date,
+            projection_curve=shift_curve(self.projection_curve, parallel_bps=-bump_bps),
+            fimmda_matrix=self.fimmda_matrix,
+        ).price_single(term)
+        projection_dv01 = (proj_dn.dirty_price - proj_up.dirty_price) / (2.0 * bump_bps)
+
+        both_up = BondPricingEngine(
+            shift_curve(self.curve, parallel_bps=bump_bps),
+            self.valuation_date,
+            projection_curve=shift_curve(self.projection_curve, parallel_bps=bump_bps),
+            fimmda_matrix=self.fimmda_matrix,
+        ).price_single(term)
+        both_dn = BondPricingEngine(
+            shift_curve(self.curve, parallel_bps=-bump_bps),
+            self.valuation_date,
+            projection_curve=shift_curve(self.projection_curve, parallel_bps=-bump_bps),
+            fimmda_matrix=self.fimmda_matrix,
+        ).price_single(term)
+        net_parallel_dv01 = (both_dn.dirty_price - both_up.dirty_price) / (2.0 * bump_bps)
+
+        eff_reset_dur = net_parallel_dv01 / (base.dirty_price * 1e-4) if base.dirty_price > 0 else 0.0
+        return {
+            "dirty_price": base.dirty_price,
+            "clean_price": base.clean_price,
+            "discount_dv01_per_100": discount_dv01,
+            "projection_dv01_per_100": projection_dv01,
+            "net_parallel_dv01_per_100": net_parallel_dv01,
+            "basis_dv01_per_100": -projection_dv01,
+            "effective_reset_duration": eff_reset_dur,
+        }

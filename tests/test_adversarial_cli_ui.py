@@ -78,7 +78,7 @@ def test_cli_out_of_sample_price_command(tmp_path: Path) -> None:
 def test_fastapi_workbench_endpoints() -> None:
     client = TestClient(web_app)
     assert client.get("/health").status_code == 200
-    assert "Yubi Bond Pricing" in client.get("/").text
+    assert "Scenario Workbench" in client.get("/").text
 
     payload = {
         "valuation_date": "2026-12-04",

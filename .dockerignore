@@ -1,0 +1,14 @@
+.git/
+.venv/
+target/
+artifacts/
+__pycache__/
+*.py[cod]
+*.so
+*.dylib
+*.pyd
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+.mypy_cache/
+.DS_Store

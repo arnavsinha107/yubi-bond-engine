@@ -48,6 +48,30 @@ def _load_curve(path: Path) -> tuple[YieldCurveSpec, FimmdaSpreadMatrix | None]:
     return curve_spec, fimmda
 
 
+def _load_curve_bundle(
+    path: Path,
+) -> tuple[YieldCurveSpec, YieldCurveSpec | None, FimmdaSpreadMatrix | None]:
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    curve_spec = YieldCurveSpec.model_validate(raw["curve"])
+    proj_spec = YieldCurveSpec.model_validate(raw["projection_curve"]) if "projection_curve" in raw else None
+    fimmda = FimmdaSpreadMatrix.model_validate(raw["fimmda_spreads"]) if "fimmda_spreads" in raw else None
+    return curve_spec, proj_spec, fimmda
+
+
+def _load_curve_bundle(
+    path: Path,
+) -> tuple[YieldCurveSpec, YieldCurveSpec | None, FimmdaSpreadMatrix | None]:
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    curve_spec = YieldCurveSpec.model_validate(raw["curve"])
+    proj_spec = (
+        YieldCurveSpec.model_validate(raw["projection_curve"])
+        if "projection_curve" in raw
+        else None
+    )
+    fimmda = FimmdaSpreadMatrix.model_validate(raw["fimmda_spreads"]) if "fimmda_spreads" in raw else None
+    return curve_spec, proj_spec, fimmda
+
+
 def _load_bonds(path: Path) -> list[BondTermSheet]:
     if path.suffix.lower() == ".csv":
         df = pl.read_csv(path)
@@ -333,6 +357,34 @@ def run_all(
         freq=max(bonds[0].frequency, 1),
     )
 
+    # Dual-Curve OIS/MIBOR FRN Basis Risk Decomposition
+    dual_ois_spec, dual_mibor_spec, _ = _load_curve_bundle(
+        resolved_data_dir / "curves" / "india_ois_mibor_dual.json"
+    )
+    dual_engine = BondPricingEngine(
+        bootstrap_curve(dual_ois_spec),
+        dual_ois_spec.as_of_date,
+        projection_curve=bootstrap_curve(dual_mibor_spec) if dual_mibor_spec else None,
+        fimmda_matrix=fimmda,
+    )
+    frn_term = next((b for b in bonds if b.floating_terms is not None), bonds[0])
+    dual_curve_frn_audit = dual_engine.analyze_dual_curve_frn_basis(frn_term) | {"bond_id": frn_term.bond_id}
+
+    # Dual-Curve OIS/MIBOR FRN Basis Risk Decomposition
+    dual_ois_spec, dual_mibor_spec, _ = _load_curve_bundle(
+        resolved_data_dir / "curves" / "india_ois_mibor_dual.json"
+    )
+    dual_engine = BondPricingEngine(
+        bootstrap_curve(dual_ois_spec),
+        dual_ois_spec.as_of_date,
+        projection_curve=bootstrap_curve(dual_mibor_spec) if dual_mibor_spec else None,
+        fimmda_matrix=fimmda,
+    )
+    frn_term = next((b for b in bonds if b.floating_terms is not None), bonds[0])
+    dual_curve_frn_audit = dual_engine.analyze_dual_curve_frn_basis(frn_term) | {
+        "bond_id": frn_term.bond_id
+    }
+
     # Parallel CSR Benchmark
     bench = _run_throughput_benchmark(engine, val_date, count=bench_count)
 
@@ -350,6 +402,7 @@ def run_all(
         "portfolio_total_dv01_neumaier": total_dv01,
         "max_parity_drift": max_drift,
         "sebi_vs_isda_audit": sebi_vs_isda,
+        "dual_curve_frn_audit": dual_curve_frn_audit,
         "curve_points": [
             {"tenor": float(t), "zero_rate_pct": curve.zero_rate(float(t)) * 100.0}
             for t in (0.25, 0.5, 1.0, 2.0, 3.0, 5.0, 7.0, 10.0, 15.0)
@@ -408,6 +461,13 @@ def run_all(
         f"RFQ Opt Quote={rfq_res.optimal_quote_price:.4f} (P_win={rfq_res.win_probability:.1%})"
     )
     console.print(
+        f"[bold green]Dual-Curve OIS/MIBOR FRN ({frn_term.bond_id}):[/] "
+        f"DiscDV01={dual_curve_frn_audit['discount_dv01_per_100']:+.4f} | "
+        f"ProjDV01={dual_curve_frn_audit['projection_dv01_per_100']:+.4f} | "
+        f"NetDV01={dual_curve_frn_audit['net_parallel_dv01_per_100']:+.4f} | "
+        f"ResetDur={dual_curve_frn_audit['effective_reset_duration']:.3f}Y"
+    )
+    console.print(
         f"[bold green]Artifacts written:[/] {out_dir / 'summary.json'}, "
         f"{out_dir / 'valuations.parquet'}, {dash_path} "
         f"(total {summary['total_runtime_sec']:.2f}s)"
@@ -418,12 +478,24 @@ def run_all(
 def price_custom(
     bonds_file: Annotated[Path, typer.Option("--bonds", help="Path to out-of-sample JSON/CSV bonds")],
     curve_file: Annotated[Path, typer.Option("--curve", help="Path to curve JSON")],
+    projection_curve_file: Annotated[
+        Path | None, typer.Option("--projection-curve", help="Optional forward projection curve JSON")
+    ] = None,
     output_file: Annotated[Path, typer.Option("--out")] = Path("artifacts/custom_valuations.parquet"),
 ) -> None:
-    """Prices arbitrary out-of-sample bond books against an arbitrary curve."""
-    curve_spec, fimmda = _load_curve(curve_file)
+    """Prices arbitrary out-of-sample bond books against single or dual curves."""
+    curve_spec, embedded_proj_spec, fimmda = _load_curve_bundle(curve_file)
+    proj_spec = embedded_proj_spec
+    if projection_curve_file is not None:
+        proj_spec, _ = _load_curve(projection_curve_file)
     curve = bootstrap_curve(curve_spec)
-    engine = BondPricingEngine(curve, curve_spec.as_of_date, fimmda_matrix=fimmda)
+    proj_curve = bootstrap_curve(proj_spec) if proj_spec is not None else None
+    engine = BondPricingEngine(
+        curve,
+        curve_spec.as_of_date,
+        projection_curve=proj_curve,
+        fimmda_matrix=fimmda,
+    )
     bonds = _load_bonds(bonds_file)
     df, total_dirty, total_dv01 = engine.price_batch_polars(bonds, compute_krd=True)
     output_file.parent.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,32 @@
+{
+  "curve": {
+    "curve_id": "INR_MIBOR_OIS_DISCOUNT_20261204",
+    "as_of_date": "2026-12-04",
+    "currency": "INR",
+    "interpolation": "LOG_LINEAR_DF",
+    "nodes": [
+      { "tenor_years": 0.25, "rate": 0.0630, "instrument": "deposit", "frequency": 1 },
+      { "tenor_years": 0.50, "rate": 0.0638, "instrument": "deposit", "frequency": 1 },
+      { "tenor_years": 1.00, "rate": 0.0646, "instrument": "par_bond", "frequency": 2 },
+      { "tenor_years": 2.00, "rate": 0.0655, "instrument": "par_bond", "frequency": 2 },
+      { "tenor_years": 3.00, "rate": 0.0663, "instrument": "par_bond", "frequency": 2 },
+      { "tenor_years": 5.00, "rate": 0.0676, "instrument": "par_bond", "frequency": 2 },
+      { "tenor_years": 10.0, "rate": 0.0694, "instrument": "par_bond", "frequency": 2 }
+    ]
+  },
+  "projection_curve": {
+    "curve_id": "INR_TERM_MIBOR_3M_PROJ_20261204",
+    "as_of_date": "2026-12-04",
+    "currency": "INR",
+    "interpolation": "LOG_LINEAR_DF",
+    "nodes": [
+      { "tenor_years": 0.25, "rate": 0.0658, "instrument": "deposit", "frequency": 1 },
+      { "tenor_years": 0.50, "rate": 0.0668, "instrument": "deposit", "frequency": 1 },
+      { "tenor_years": 1.00, "rate": 0.0679, "instrument": "par_bond", "frequency": 4 },
+      { "tenor_years": 2.00, "rate": 0.0690, "instrument": "par_bond", "frequency": 4 },
+      { "tenor_years": 3.00, "rate": 0.0700, "instrument": "par_bond", "frequency": 4 },
+      { "tenor_years": 5.00, "rate": 0.0715, "instrument": "par_bond", "frequency": 4 },
+      { "tenor_years": 10.0, "rate": 0.0736, "instrument": "par_bond", "frequency": 4 }
+    ]
+  }
+}

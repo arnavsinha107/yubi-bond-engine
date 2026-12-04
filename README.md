@@ -27,7 +27,8 @@ A deterministic, dual-path hybrid **Rust + Python** fixed-income valuation, risk
 - **7 Day-Count Conventions:** `ACT/ACT_SEBI` (366-day full-period leap rule across all frequencies), `ACT/ACT_ICMA` (Rule 251 reference periods), `ACT/ACT_ISDA`, `ACT/365F`, `ACT/360`, `30/360_US`, `30E/360`.
 - **Calendars & Rolls:** `INDIA_RBI`, `US_SIFMA`, `TARGET2`, `WEEKEND_ONLY`; `SEBI_NCD` asymmetric rolls (coupons `Following`, maturity redemption `Preceding`), sticky `EOM`, front/back stubs, ex-dividend record cutoffs.
 - **Instruments:** Fixed bullets, Zero-coupon T-Bills/CPs, Step-up/Step-down, Amortizing/PTC principal schedules, Capped/Floored FRNs, Callable/Puttable bonds (exact calibrated Ho-Lee binomial lattice + OAS + Effective Duration/Convexity + YTW).
-- **Curves & Spreads:** Sequential Deposit/Zero/Par-Bond bootstrapping (`LOG_LINEAR_DF`, `MONOTONE_CUBIC` PCHIP, `NELSON_SIEGEL_SVENSSON`), plus FIMMDA rating-tenor credit spread interpolation.
+- **Curves & Multi-Curve FRNs:** Coupled exact Deposit/Zero/Par-Bond bootstrapping (`LOG_LINEAR_DF`, `MONOTONE_CUBIC` PCHIP with global fixed-point refinement, `NELSON_SIEGEL_SVENSSON`), plus independent **OIS Discount vs IBOR/MIBOR Forward Projection** (`--projection-curve`) with Discount/Projection/Basis DV01 decomposition and FIMMDA spread matrices.
+- **Interactive Scenario Workbench (`make ui`):** Live FastAPI + inline SVG console (`/api/v1/scenario`) with parallel shift, `2s10s` curve twist, volatility, day-count, and RFQ inventory skew sliders.
 - **Price Elasticity of Demand:** Exact analytical rate elasticity ($\varepsilon = -D_{\text{mac}}$), Key-Rate Durations, primary NCD institutional order-book PED & Dutch-auction uniform clearing, and MarketAxess-style RFQ optimal quoting with Ho-Stoll inventory skew.
 
 ## One-Command Execution (< 3 seconds)
@@ -54,17 +55,21 @@ Outputs generated under `artifacts/`:
 # Run full Rust unit tests + Python QuantLib parity + Hypothesis invariant suites
 make test
 
-# Price arbitrary out-of-sample JSON/CSV bond books against any curve
-uv run --frozen bond-engine price --bonds data/bonds/sample_portfolio.json --curve data/curves/india_fbil_fimmda.json --out artifacts/custom.parquet
+# Price arbitrary out-of-sample JSON/CSV bond books (single or dual OIS/MIBOR curves)
+uv run --frozen bond-engine price --bonds data/bonds/sample_portfolio.json --curve data/curves/india_ois_mibor_dual.json --out artifacts/custom.parquet
 
 # Run 100,000-bond throughput benchmark vs QuantLib C++ and Python
 make bench
 
-# Launch interactive FastAPI UI workbench on http://127.0.0.1:8000
+# Launch interactive FastAPI UI scenario workbench on http://127.0.0.1:8000
 make ui
+
+# Inspect linting
+make lint
 ```
 
 ## Empirical Benchmarks (Apple M1, 8 cores, Python 3.12)
 
-- **100,000 Unique-Spread Heterogeneous Bonds (Rust CSR + Rayon):** `p50 = 37.73 ms`, `p95 = 38.61 ms`, `p99 = 38.87 ms` -> **2,650,124 bonds/sec** (**43.8x** faster than QuantLib C++/SWIG, **135.3x** faster than Python Newton-YTM; Python schedule compiler throughput `6,605 bonds/sec`).
+- **100,000 Unique-Spread Heterogeneous Bonds (Rust CSR + Rayon):** `p50 = 38.15 ms`, `p95 = 38.92 ms`, `p99 = 39.05 ms` -> **2,620,986 bonds/sec** (**89.7x** faster than QuantLib C++/SWIG, **130.7x** faster than Python Newton-YTM; Python schedule compiler throughput `6,639 bonds/sec`).
 - **Dual-Path Numerical Parity (`|Decimal - f64|`):** Max drift `4.67e-11` across all 13 sample instruments (`< 1e-10` enforced by Hypothesis property suite); `QuantLib 1.44` parity `< 1e-9` across all 6 day-count bases, zero-coupon, and amortizing bonds.
+- **Dual-Curve OIS/MIBOR FRN Audit (`FRN-CAPPED-2029`):** `DiscDV01 = +0.0258`, `ProjDV01 = -0.0252`, `NetDV01 = +0.0006` (`ResetDur = 0.058Y`).

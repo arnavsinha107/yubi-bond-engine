@@ -271,6 +271,64 @@ def bootstrap_curve(spec: YieldCurveSpec) -> DiscountCurve:
     )
 
 
+def shift_curve(
+    curve: DiscountCurve,
+    parallel_bps: float = 0.0,
+    twist_2s10s_bps: float = 0.0,
+) -> DiscountCurve:
+    """
+    Returns an immutable shifted DiscountCurve under a parallel shift and/or
+    a 2s10s steepener/flattener twist (linearly ramping from -0.5*twist at <=2Y
+    to +0.5*twist at >=10Y, pivoted at 6Y).
+    """
+    if parallel_bps == 0.0 and twist_2s10s_bps == 0.0:
+        return curve
+
+    base_tenors = (
+        curve.tenors
+        if twist_2s10s_bps == 0.0 and curve.interpolation == CurveInterpolation.LOG_LINEAR_DF
+        else np.unique(
+            np.concatenate(
+                [
+                    np.array([0.25, 0.5, 1.0, 2.0, 3.0, 5.0, 7.0, 10.0, 15.0, 20.0, 30.0]),
+                    curve.tenors,
+                ]
+            )
+        ).astype(np.float64)
+    )
+
+    def _twist_shift_bps(t: float) -> float:
+        if twist_2s10s_bps == 0.0:
+            return 0.0
+        if t <= 2.0:
+            return -0.5 * twist_2s10s_bps
+        if t >= 10.0:
+            return 0.5 * twist_2s10s_bps
+        return (-0.5 + (t - 2.0) / 8.0) * twist_2s10s_bps
+
+    shifted_zeros = np.array(
+        [curve.zero_rate(float(t)) + (parallel_bps + _twist_shift_bps(float(t))) * 1e-4 for t in base_tenors],
+        dtype=np.float64,
+    )
+    interp_out = (
+        CurveInterpolation.MONOTONE_CUBIC
+        if curve.interpolation == CurveInterpolation.MONOTONE_CUBIC
+        else CurveInterpolation.LOG_LINEAR_DF
+    )
+    pchip = (
+        PchipInterpolator(base_tenors, shifted_zeros)
+        if interp_out == CurveInterpolation.MONOTONE_CUBIC
+        else None
+    )
+    return DiscountCurve(
+        curve_id=f"{curve.curve_id}_SHIFTED",
+        interpolation=interp_out,
+        tenors=base_tenors,
+        zero_rates=shifted_zeros,
+        _pchip=pchip,
+    )
+
+
 def resolve_fimmda_spread_bps(
     matrix: FimmdaSpreadMatrix | None,
     rating: str,

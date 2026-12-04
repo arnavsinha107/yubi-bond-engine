@@ -22,12 +22,12 @@ COPY --from=ghcr.io/astral-sh/uv:0.11.3 /uv /uvx /bin/
 
 WORKDIR /app
 
-# Copy manifests & lockfiles first for cached reproducible build
-COPY pyproject.toml uv.lock Cargo.toml Cargo.lock rust-toolchain.toml Makefile .python-version ./
+# Copy manifests, lockfiles, and package metadata first for cached reproducible build
+COPY pyproject.toml uv.lock Cargo.toml Cargo.lock rust-toolchain.toml Makefile README.md SUBMISSION.md .python-version ./
 COPY src ./src
 COPY tests ./tests
 COPY data ./data
 
 RUN uv sync --frozen --no-install-project && uv sync --frozen
 
-CMD ["uv", "run", "--frozen", "bond-engine", "run-all"]
+CMD ["uv", "run", "--frozen", "--no-sync", "bond-engine", "run-all"]
