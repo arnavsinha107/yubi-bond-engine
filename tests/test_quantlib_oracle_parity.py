@@ -147,3 +147,80 @@ def test_amortizing_bond_parity_with_quantlib() -> None:
 
     assert res.accrued_interest == pytest.approx(ql_acc, abs=1e-9)
     assert res.ytm == pytest.approx(ql_ytm, abs=1e-9)
+
+
+def test_icma_and_zero_coupon_parity_with_quantlib() -> None:
+    val_date = date(2026, 12, 4)
+    settle_date = date(2026, 12, 7)
+    ql.Settings.instance().evaluationDate = _to_ql_date(val_date)
+    ql_settle = _to_ql_date(settle_date)
+
+    curve_spec = YieldCurveSpec(
+        curve_id="FLAT_ICMA",
+        as_of_date=val_date,
+        nodes=(
+            CurveNode(tenor_years=0.5, rate=0.07, instrument="zero"),
+            CurveNode(tenor_years=10.0, rate=0.07, instrument="zero"),
+        ),
+    )
+    engine = BondPricingEngine(bootstrap_curve(curve_spec), val_date)
+
+    # 1. ACT/ACT_ICMA (QuantLib ActualActual.ISMA with schedule)
+    icma_term = BondTermSheet(
+        bond_id="QL-ICMA-PARITY",
+        issue_date=date(2024, 3, 15),
+        maturity_date=date(2031, 3, 15),
+        coupon_rate=0.0785,
+        frequency=2,
+        day_count=DayCountConvention.ACT_ACT_ICMA,
+        business_day_convention=BusinessDayConvention.UNADJUSTED,
+        calendar=CalendarName.WEEKEND_ONLY,
+        settlement_lag_days=1,
+        sebi_scheduled_ytp=False,
+        market_clean_price=102.375,
+    )
+    res_icma = engine.price_single(icma_term)
+
+    ql_sched = ql.Schedule(
+        _to_ql_date(icma_term.issue_date),
+        _to_ql_date(icma_term.maturity_date),
+        ql.Period(ql.Semiannual),
+        ql.NullCalendar(),
+        ql.Unadjusted,
+        ql.Unadjusted,
+        ql.DateGeneration.Backward,
+        False,
+    )
+    ql_icma_dc = ql.ActualActual(ql.ActualActual.ISMA, ql_sched)
+    ql_icma_bond = ql.FixedRateBond(1, 100.0, ql_sched, [icma_term.coupon_rate], ql_icma_dc)
+    ql_icma_ytm = ql_icma_bond.bondYield(
+        ql.BondPrice(102.375, ql.BondPrice.Clean), ql_icma_dc, ql.Compounded, ql.Semiannual, ql_settle
+    )
+    assert res_icma.accrued_interest == pytest.approx(ql_icma_bond.accruedAmount(ql_settle), abs=1e-9)
+    assert res_icma.ytm == pytest.approx(ql_icma_ytm, abs=1e-9)
+
+    # 2. ZeroCouponBond parity
+    zero_term = BondTermSheet(
+        bond_id="QL-ZERO-PARITY",
+        issue_date=date(2026, 9, 1),
+        maturity_date=date(2028, 9, 1),
+        coupon_rate=0.0,
+        frequency=0,
+        day_count=DayCountConvention.ACT_365_FIXED,
+        business_day_convention=BusinessDayConvention.UNADJUSTED,
+        calendar=CalendarName.WEEKEND_ONLY,
+        settlement_lag_days=1,
+        sebi_scheduled_ytp=False,
+        market_clean_price=87.50,
+    )
+    res_zero = engine.price_single(zero_term)
+    ql_zero = ql.ZeroCouponBond(1, ql.NullCalendar(), 100.0, _to_ql_date(zero_term.maturity_date))
+    ql_zero_ytm = ql_zero.bondYield(
+        ql.BondPrice(87.50, ql.BondPrice.Clean),
+        ql.Actual365Fixed(),
+        ql.Compounded,
+        ql.Semiannual,
+        ql_settle,
+    )
+    assert res_zero.accrued_interest == 0.0
+    assert res_zero.ytm == pytest.approx(ql_zero_ytm, abs=1e-9)

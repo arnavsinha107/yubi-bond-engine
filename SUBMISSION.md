@@ -27,18 +27,18 @@ Institutional fixed-income desks require deterministic pricing across heterogene
 - **Demand Elasticity:** Couples $\varepsilon_{P,(1+y_{\text{eff}})} = -D_{\text{mac}}$ with logistic kernel demand $Q_d(P)$, cross-yield elasticity $\varepsilon_{d,y} = \varepsilon_d(P)\varepsilon_{P,y}$, and RFQ optimization $\max_P (P - P_{\text{res}})P_{\text{win}}(P)$.
 
 ## 5. Invariants, Concurrency & Edge Conditions
-- **Enforced Invariants:** (1) `Dirty == Clean + Accrued` exact in `Decimal`; (2) `YTM(Price(y)) == y` within `1e-11`; (3) `|Decimal - CSR_f64| < 1e-10`; (4) `Price(y=c) == 100` on coupon dates; (5) `Price(y=0) == sum(CF)`; (6) $P_{\text{callable}} \le P_{\text{bullet}} \le P_{\text{puttable}}$; (7) bit-exact multi-thread determinism via independent workers and sequential **Neumaier compensated summation**.
-- **Edge Cases Tested:** Feb 29 leap years, 2100 non-leap century year, sticky EOM, ICMA front stubs, ex-dividend negative accrued, negative/distressed yields, malformed inputs, and `QuantLib 1.44` oracle parity (`< 1e-9` across 5 bases + amortizing).
+- **Enforced Invariants:** (1) `Dirty == Clean + Accrued` exact in `Decimal`; (2) `YTM(Price(y)) == y` within `1e-11`; (3) `|Decimal - CSR_f64| < 1e-10`; (4) `Price(y=c) == 100` on coupon dates; (5) `Price(y=0) == sum(CF)`; (6) $P_{\text{callable}} \le P_{\text{bullet}} \le P_{\text{puttable}}$; (7) bit-exact multi-thread determinism via independent workers and sequential **Neumaier compensated summation**; (8) coupled par-bond nodes reprice to `100.0 ± 1e-10`.
+- **Edge Cases Tested:** Feb 29 leap years, 2100 non-leap century year, sticky EOM, ICMA front stubs, ex-dividend negative accrued, negative/distressed yields, malformed inputs, and `QuantLib 1.44` oracle parity (`< 1e-9` across 6 bases, zero-coupon, and amortizing).
 
 ## 6. Empirical Benchmarks & Performance Metrics
 - **Environment:** Apple M1 (8 cores, 8 GB RAM), macOS, Python 3.12.13, Rust 1.98.0 (`opt-level=3`, thin LTO), `QuantLib 1.44`.
-- **100,000-Bond Batch:** `p50 = 38.42 ms`, `p95 = 39.30 ms`, `p99 = 39.41 ms` -> **2,602,492 bonds/s** (**51.1x** vs QuantLib C++/SWIG `50,941 bonds/s`; **81.6x** vs Python `31,883 bonds/s`).
+- **100,000 Unique-Spread Batch:** `p50 = 37.73 ms`, `p95 = 38.61 ms`, `p99 = 38.87 ms` -> **2,650,124 bonds/s** (**43.8x** vs QuantLib C++/SWIG `60,567 bonds/s`; **135.3x** vs Python Newton-YTM `19,589 bonds/s`).
 - **Parity & Compliance:** Max Decimal-vs-f64 drift `4.67e-11`; SEBI vs ISDA leap-period (`2023-10-15` to `2024-04-15`) delta quantified at `INR -49,629.46` per `100 Cr` notional (`8.5%` coupon).
 
 ## 7. Trade-Off Analysis & Scalability Limits
-- **Trade-offs:** CSR pre-compilation trades ~30 bytes/cash-flow of RAM for L1/L2 cache locality; `rust_decimal` trades ~15x speed vs `f64`, so it is isolated to settlement audits.
-- **10x Scale Bottlenecks & Remediation:** At 1M+ bonds, Python Pydantic ingestion and NumPy CSR packing dominate wall time (`~250 ms` vs `42 ms` compute). Remediation: stream Arrow IPC/Parquet zero-copy via `arrow-rs` and distribute curve scenarios across AVX-512 / gRPC workers.
+- **Trade-offs:** CSR pre-compilation trades ~24 bytes/cash-flow of RAM for L1/L2 cache locality; `rust_decimal` trades ~15x speed vs `f64`, so it is isolated to settlement audits.
+- **10x Scale Bottlenecks & Remediation:** Python schedule compilation (`6,605 bonds/s`) dominates Rust CSR compute (`2.65M bonds/s`). Remediation: stream Arrow IPC/Parquet zero-copy via `arrow-rs` and distribute curve scenarios across AVX-512 / gRPC workers.
 
 ## 8. AI Assistance Audit Log (Mandatory)
 - **Tools Used:** Google Antigravity IDE (Gemini) for Rust/Python scaffolding, test synthesis, and documentation.
-- **Flawed Logic Caught & Fixed:** In initial rate-elasticity code (`elasticity/demand.py`), AI normalized $\Delta(1+y/f)/(1+y/f)$ (per-period gross factor) against annualized Macaulay Duration $D_{\text{mac}}$, causing a `2x` error (`-7.577` vs `-3.788`) caught via `pytest` and fixed with annual effective factor $(1+y/f)^f$. Also caught YTC truncation dropping coupons paid *on* the call date (`<` vs `==`), Pydantic v2 wrapping `BondValidationError(ValueError)`, and PyO3 `extension-module` breaking `cargo test` linkage.
+- **Flawed Logic Caught & Fixed:** Naive sequential par-bond bootstrapping used flat extrapolation inside multi-year gaps (`2Y -> 5Y`), leaving a `7.5 bps` repricing error at `5Y`. Fixed via coupled `brentq` + PCHIP fixed-point sweeps (`< 1e-10`). Also fixed a `2x` rate-elasticity denominator bug (`(1+y/f)` vs `(1+y/f)^f`), YTC call-date coupon truncation, Pydantic `ValidationError` wrapping, and PyO3 `extension-module` test linkage.

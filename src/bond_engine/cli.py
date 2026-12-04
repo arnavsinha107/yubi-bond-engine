@@ -102,8 +102,10 @@ def _run_throughput_benchmark(
     count: int = 100_000,
 ) -> dict[str, Any]:
     # Pre-compile realistic heterogeneous base template of 200 distinct schedules, tile to `count`
+    t_comp0 = time.perf_counter()
     template_bonds = _generate_synthetic_portfolio(200, val_date)
     tpl_buf = engine.compile_csr_batch(template_bonds)
+    compile_bps = len(template_bonds) / max(time.perf_counter() - t_comp0, 1e-9)
 
     repeats = max(1, count // 200)
     actual_count = repeats * 200
@@ -115,6 +117,12 @@ def _run_throughput_benchmark(
     for r in range(repeats):
         offsets[r * n_tpl + 1 : (r + 1) * n_tpl + 1] = tpl_offs[1:] + r * cf_per_tpl
 
+    # Unique per-bond credit spreads across all 100,000 bonds so no two bonds share identical roots
+    spread_rng = np.random.default_rng(107)
+    unique_spreads = np.tile(tpl_buf["credit_spreads"], repeats) + spread_rng.uniform(
+        -0.0020, 0.0050, size=actual_count
+    )
+
     big_buf = {
         "offsets": offsets,
         "cf_times": np.tile(tpl_buf["cf_times"], repeats),
@@ -125,7 +133,7 @@ def _run_throughput_benchmark(
         "market_dirty_prices": np.tile(tpl_buf["market_dirty_prices"], repeats),
         "frequencies": np.tile(tpl_buf["frequencies"], repeats),
         "compounding_modes": np.tile(tpl_buf["compounding_modes"], repeats),
-        "credit_spreads": np.tile(tpl_buf["credit_spreads"], repeats),
+        "credit_spreads": unique_spreads,
     }
 
     # Warmup
@@ -143,12 +151,14 @@ def _run_throughput_benchmark(
     p99 = float(np.percentile(lat_arr, 99))
     rust_bps = actual_count / (p50 / 1000.0)
 
-    # Pure-Python reference timing on 2,000 bonds, scaled cleanly
-    py_sample_n = 2_000
+    # Pure-Python apples-to-apples baseline on 1,000 bonds (PV + safeguarded Newton YTM + ModDur)
+    py_sample_n = 1_000
     t_py0 = time.perf_counter()
     py_offs = big_buf["offsets"]
     py_t = big_buf["cf_times"]
+    py_p = big_buf["cf_comp_periods"]
     py_a = big_buf["cf_amounts"]
+    py_f = big_buf["frequencies"]
     py_s = big_buf["credit_spreads"]
     for i in range(py_sample_n):
         s_idx, e_idx = int(py_offs[i]), int(py_offs[i + 1])
@@ -156,7 +166,22 @@ def _run_throughput_benchmark(
         for j in range(s_idx, e_idx):
             t_j = float(py_t[j])
             r_j = engine.curve.zero_rate(t_j) + float(py_s[i])
-            pv += float(py_a[j]) * np.exp(-r_j * t_j)
+            pv += float(py_a[j]) * float(np.exp(-r_j * t_j))
+        f_i = max(int(py_f[i]), 1)
+        y = 0.07
+        for _ in range(12):
+            base = 1.0 + y / f_i
+            p_val = 0.0
+            dp_val = 0.0
+            for j in range(s_idx, e_idx):
+                m_j = float(py_p[j])
+                term = float(py_a[j]) * (base ** (-m_j))
+                p_val += term
+                dp_val -= (m_j / f_i) * term / base
+            diff = p_val - pv
+            if abs(diff) < 1e-10 or abs(dp_val) < 1e-14:
+                break
+            y = max(-f_i + 1e-4, y - diff / dp_val)
     py_elapsed = time.perf_counter() - t_py0
     py_bps = py_sample_n / max(py_elapsed, 1e-9)
 
@@ -208,6 +233,7 @@ def _run_throughput_benchmark(
         "rust_p95_ms": p95,
         "rust_p99_ms": p99,
         "rust_bonds_per_sec": rust_bps,
+        "schedule_compile_bonds_per_sec": compile_bps,
         "python_bonds_per_sec": py_bps,
         "quantlib_bonds_per_sec": ql_bps,
         "speedup_vs_python": rust_bps / max(py_bps, 1.0),

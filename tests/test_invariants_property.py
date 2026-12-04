@@ -10,6 +10,7 @@ from bond_engine.domain.models import (
     BondTermSheet,
     BusinessDayConvention,
     CalendarName,
+    CurveInterpolation,
     CurveNode,
     DayCountConvention,
     YieldCurveSpec,
@@ -144,3 +145,32 @@ def test_par_identity_on_coupon_date_and_batch_determinism() -> None:
     assert np.array_equal(out1["ytm"], out2["ytm"][::-1])
     assert tot1 == pytest.approx(tot2, abs=1e-12)
     assert dv1 == pytest.approx(dv2, abs=1e-12)
+
+
+@pytest.mark.parametrize(
+    "interp",
+    [CurveInterpolation.LOG_LINEAR_DF, CurveInterpolation.MONOTONE_CUBIC],
+)
+def test_bootstrapped_par_bonds_reprice_to_exact_par(interp: CurveInterpolation) -> None:
+    spec = YieldCurveSpec(
+        curve_id=f"BOOT_EXACT_{interp.value}",
+        as_of_date=VAL_DATE,
+        interpolation=interp,
+        nodes=(
+            CurveNode(tenor_years=0.25, rate=0.064, instrument="deposit"),
+            CurveNode(tenor_years=0.50, rate=0.065, instrument="deposit"),
+            CurveNode(tenor_years=1.0, rate=0.068, instrument="par_bond", frequency=2),
+            CurveNode(tenor_years=2.0, rate=0.070, instrument="par_bond", frequency=2),
+            CurveNode(tenor_years=5.0, rate=0.072, instrument="par_bond", frequency=2),
+            CurveNode(tenor_years=10.0, rate=0.074, instrument="par_bond", frequency=2),
+            CurveNode(tenor_years=30.0, rate=0.076, instrument="par_bond", frequency=2),
+        ),
+    )
+    curve = bootstrap_curve(spec)
+    for node in spec.nodes:
+        if node.instrument == "par_bond":
+            steps = round(node.tenor_years * node.frequency)
+            c = node.rate / node.frequency
+            pv = sum(c * curve.discount_factor(k / node.frequency) for k in range(1, steps + 1))
+            pv += curve.discount_factor(node.tenor_years)
+            assert pv * 100.0 == pytest.approx(100.0, abs=1e-10)

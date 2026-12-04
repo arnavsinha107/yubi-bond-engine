@@ -188,6 +188,20 @@
       "business_day_convention": "SEBI_NCD",
       "calendar": "INDIA_RBI",
       "end_of_month": true
+    },
+    {
+      "bond_id": "IN-GSEC-736-2052",
+      "issuer": "Government of India Long Bond",
+      "currency": "INR",
+      "rating": "SOV",
+      "issue_date": "2022-08-20",
+      "maturity_date": "2052-08-20",
+      "coupon_rate": 0.0736,
+      "frequency": 2,
+      "day_count": "30E/360",
+      "business_day_convention": "SEBI_NCD",
+      "calendar": "INDIA_RBI",
+      "credit_spread_bps": 0.0
     }
   ]
 }

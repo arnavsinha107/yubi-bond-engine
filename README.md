@@ -66,5 +66,5 @@ make ui
 
 ## Empirical Benchmarks (Apple M1, 8 cores, Python 3.12)
 
-- **100,000 Heterogeneous Bonds (Rust CSR + Rayon):** `p50 = 38.42 ms`, `p95 = 39.30 ms`, `p99 = 39.41 ms` -> **2,602,492 bonds/sec** (**51.1x** faster than QuantLib C++/SWIG, **81.6x** faster than Python).
-- **Dual-Path Numerical Parity (`|Decimal - f64|`):** Max drift `4.67e-11` across all sample instruments (`< 1e-10` enforced by Hypothesis property suite).
+- **100,000 Unique-Spread Heterogeneous Bonds (Rust CSR + Rayon):** `p50 = 37.73 ms`, `p95 = 38.61 ms`, `p99 = 38.87 ms` -> **2,650,124 bonds/sec** (**43.8x** faster than QuantLib C++/SWIG, **135.3x** faster than Python Newton-YTM; Python schedule compiler throughput `6,605 bonds/sec`).
+- **Dual-Path Numerical Parity (`|Decimal - f64|`):** Max drift `4.67e-11` across all 13 sample instruments (`< 1e-10` enforced by Hypothesis property suite); `QuantLib 1.44` parity `< 1e-9` across all 6 day-count bases, zero-coupon, and amortizing bonds.

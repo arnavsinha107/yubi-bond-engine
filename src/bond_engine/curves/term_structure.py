@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import numpy as np
 import numpy.typing as npt
 from scipy.interpolate import PchipInterpolator
+from scipy.optimize import brentq
 
 from bond_engine.domain.models import (
     BondValidationError,
@@ -97,6 +98,39 @@ def _eval_nss(t: float, p: dict[str, float]) -> float:
     return b0 + b1 * f1 + b2 * f2 + b3 * f3
 
 
+def _solve_coupled_par_rate(
+    boot_t: list[float],
+    boot_r: list[float],
+    t_n: float,
+    c: float,
+    known_pv: float,
+    internal_ts: list[float],
+    interpolation: CurveInterpolation,
+) -> float:
+    t_prev = boot_t[-1]
+    rt_prev = boot_r[-1] * t_prev
+
+    def _par_residual(r_cand: float) -> float:
+        if interpolation == CurveInterpolation.MONOTONE_CUBIC:
+            cand_t = np.asarray([*boot_t, t_n], dtype=np.float64)
+            cand_r = np.asarray([*boot_r, r_cand], dtype=np.float64)
+            pchip_cand = PchipInterpolator(cand_t, cand_r)
+            pv_int = sum(c * math.exp(-float(pchip_cand(tk)) * tk) for tk in internal_ts)
+        else:
+            pv_int = 0.0
+            rt_n = r_cand * t_n
+            for tk in internal_ts:
+                w = (tk - t_prev) / (t_n - t_prev)
+                rt_k = rt_prev + w * (rt_n - rt_prev)
+                pv_int += c * math.exp(-rt_k)
+        return known_pv + pv_int + (1.0 + c) * math.exp(-r_cand * t_n) - 1.0
+
+    try:
+        return float(brentq(_par_residual, -0.10, 1.50, xtol=1e-14, rtol=1e-14))
+    except ValueError as exc:
+        raise BondValidationError(f"Par-bond coupled bootstrap failed to bracket at tenor {t_n}") from exc
+
+
 def bootstrap_curve(spec: YieldCurveSpec) -> DiscountCurve:
     """Sequential exact bootstrapping from Deposit, Zero, and Par Bond quotes."""
     if spec.interpolation == CurveInterpolation.NELSON_SIEGEL_SVENSSON:
@@ -142,24 +176,84 @@ def bootstrap_curve(spec: YieldCurveSpec) -> DiscountCurve:
             r_cont = -math.log(df) / t_n
         elif node.instrument == "zero":
             r_cont = node.rate
-        else:  # par_bond: sum_{k=1..m} (c/f)*DF(t_k) + DF(T) = 1.0
+        else:  # par_bond: coupled root solve sum_{k=1..m} (c/f)*DF(t_k; r_n) + DF(T; r_n) = 1.0
             f = node.frequency
             dt = 1.0 / f
             steps = max(1, round(t_n * f))
             c = node.rate / f
-            known_pv = 0.0
-            for k in range(1, steps):
-                tk = k * dt
-                rk = _interp_prefix(tk)
-                known_pv += c * math.exp(-rk * tk)
-            denom = 1.0 + c
-            df_n = (1.0 - known_pv) / denom
-            if df_n <= 0.0:
-                raise BondValidationError(f"Par-bond bootstrap produced non-positive DF at tenor {t_n}")
-            r_cont = -math.log(df_n) / t_n
+            t_prev = boot_t[-1] if boot_t else 0.0
+            has_internal = any((k * dt) > t_prev + 1e-12 and (k * dt) < t_n - 1e-12 for k in range(1, steps))
+
+            if not has_internal or not boot_t:
+                known_pv = 0.0
+                for k in range(1, steps):
+                    tk = k * dt
+                    rk = _interp_prefix(tk)
+                    known_pv += c * math.exp(-rk * tk)
+                df_n = (1.0 - known_pv) / (1.0 + c)
+                if df_n <= 0.0:
+                    raise BondValidationError(f"Par-bond bootstrap produced non-positive DF at tenor {t_n}")
+                r_cont = -math.log(df_n) / t_n
+            else:
+                known_pv = 0.0
+                internal_ts: list[float] = []
+                for k in range(1, steps):
+                    tk = k * dt
+                    if tk <= t_prev + 1e-12:
+                        rk = _interp_prefix(tk)
+                        known_pv += c * math.exp(-rk * tk)
+                    else:
+                        internal_ts.append(tk)
+
+                r_cont = _solve_coupled_par_rate(
+                    boot_t,
+                    boot_r,
+                    t_n,
+                    c,
+                    known_pv,
+                    internal_ts,
+                    spec.interpolation,
+                )
 
         boot_t.append(t_n)
         boot_r.append(r_cont)
+
+    # Global fixed-point refinement for non-local interpolators (MONOTONE_CUBIC PCHIP):
+    # adding knot n+1 slightly alters the PCHIP slope at knot n, so sweep until all
+    # par-bond nodes reprice simultaneously to < 1e-13.
+    if spec.interpolation == CurveInterpolation.MONOTONE_CUBIC and any(
+        n.instrument == "par_bond" for n in spec.nodes
+    ):
+        for _sweep in range(8):
+            max_delta = 0.0
+            for idx, node in enumerate(spec.nodes):
+                if node.instrument != "par_bond":
+                    continue
+                t_n = node.tenor_years
+                f = node.frequency
+                dt = 1.0 / f
+                steps = max(1, round(t_n * f))
+                c = node.rate / f
+                ts_cf = [k * dt for k in range(1, steps + 1)]
+
+                def _global_par_res(
+                    r_cand: float,
+                    idx_ref: int = idx,
+                    ts_ref: list[float] = ts_cf,
+                    c_ref: float = c,
+                    t_ref: float = t_n,
+                ) -> float:
+                    cand_r = boot_r.copy()
+                    cand_r[idx_ref] = r_cand
+                    pchip_g = PchipInterpolator(np.asarray(boot_t), np.asarray(cand_r))
+                    pv = sum(c_ref * math.exp(-float(pchip_g(tk)) * tk) for tk in ts_ref)
+                    return pv + math.exp(-r_cand * t_ref) - 1.0
+
+                r_new = float(brentq(_global_par_res, -0.10, 1.50, xtol=1e-14, rtol=1e-14))
+                max_delta = max(max_delta, abs(r_new - boot_r[idx]))
+                boot_r[idx] = r_new
+            if max_delta < 1e-13:
+                break
 
     tenors_arr = np.asarray(boot_t, dtype=np.float64)
     zeros_arr = np.asarray(boot_r, dtype=np.float64)
