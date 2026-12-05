@@ -273,7 +273,7 @@ fn eval_single_bond(
     periods: &[f64],
     amounts: &[f64],
     accrued: f64,
-    _face_value: f64,
+    face_value: f64,
     market_dirty: f64,
     freq: i32,
     comp_mode: i32,
@@ -299,30 +299,102 @@ fn eval_single_bond(
         };
     }
 
-    let mut base_rates = vec![0.0_f64; m];
+    let has_mkt = market_dirty.is_finite() && market_dirty > 0.0;
+    let need_krd = krd_row.is_some();
+
+    // Pure register-only hot path (0 heap allocs, 0 stack array zeroing) when neither market quote nor KRD is requested
+    if !has_mkt && !need_krd {
+        let mut curve_dirty = 0.0_f64;
+        let mut last_r0 = 0.05_f64;
+        for j in 0..m {
+            let r0 = interp_zero_rate(curve_tenors, curve_zeros, times[j], interp_mode);
+            last_r0 = r0;
+            curve_dirty += amounts[j] * (-(r0 + spread) * times[j]).exp();
+        }
+        let dirty = curve_dirty;
+        let clean = dirty - accrued;
+        let ytm = solve_ytm_safeguarded(times, periods, amounts, dirty, freq, comp_mode, last_r0 + spread)
+            .unwrap_or(f64::NAN);
+        let (mac_dur, mod_dur, conv, dv01) = if ytm.is_finite() {
+            let f = freq.max(1) as f64;
+            let (pv, d1, d2) = pv_derivs(times, periods, amounts, ytm, f, comp_mode);
+            if pv > 0.0 {
+                let mod_d = -d1 / pv;
+                let mac_d = if comp_mode == 0 {
+                    mod_d * (1.0 + ytm / f)
+                } else {
+                    mod_d
+                };
+                let scale_100 = if face_value > 0.0 { 100.0 / face_value } else { 1.0 };
+                (mac_d, mod_d, d2 / pv, -d1 * 1e-4 * scale_100)
+            } else {
+                (0.0, 0.0, 0.0, 0.0)
+            }
+        } else {
+            (f64::NAN, f64::NAN, f64::NAN, f64::NAN)
+        };
+        return SingleBondOut {
+            dirty,
+            clean,
+            ytm,
+            z_spread: spread,
+            mac_dur,
+            mod_dur,
+            conv,
+            dv01,
+        };
+    }
+
+    // Stack-allocated path for market Z-spread / KRD (0 heap allocs for m <= 64 cash flows)
+    const STACK_CF_CAP: usize = 64;
+    let mut stack_rates = [0.0_f64; STACK_CF_CAP];
+    let mut heap_rates: Vec<f64> = Vec::new();
+    let mut stack_pvs = [0.0_f64; STACK_CF_CAP];
+    let mut heap_pvs: Vec<f64> = Vec::new();
+
+    let base_rates: &mut [f64] = if m <= STACK_CF_CAP {
+        &mut stack_rates[..m]
+    } else {
+        heap_rates.resize(m, 0.0);
+        &mut heap_rates[..]
+    };
+    let cf_pvs: &mut [f64] = if !need_krd {
+        &mut []
+    } else if m <= STACK_CF_CAP {
+        &mut stack_pvs[..m]
+    } else {
+        heap_pvs.resize(m, 0.0);
+        &mut heap_pvs[..]
+    };
+
     let mut curve_dirty = 0.0_f64;
+    let mut last_r0 = 0.05_f64;
     for j in 0..m {
         let r0 = interp_zero_rate(curve_tenors, curve_zeros, times[j], interp_mode);
         base_rates[j] = r0;
-        let df = (-(r0 + spread) * times[j]).exp();
-        curve_dirty += amounts[j] * df;
+        last_r0 = r0;
+        let pv_j = amounts[j] * (-(r0 + spread) * times[j]).exp();
+        if need_krd {
+            cf_pvs[j] = pv_j;
+        }
+        curve_dirty += pv_j;
     }
 
-    let target_dirty = if market_dirty.is_finite() && market_dirty > 0.0 {
-        market_dirty
-    } else {
-        curve_dirty
-    };
-
+    let target_dirty = if has_mkt { market_dirty } else { curve_dirty };
     let dirty = target_dirty;
     let clean = dirty - accrued;
 
-    let guess_rate = base_rates.last().copied().unwrap_or(0.05) + spread;
+    let guess_rate = last_r0 + spread;
     let ytm = solve_ytm_safeguarded(times, periods, amounts, target_dirty, freq, comp_mode, guess_rate)
         .unwrap_or(f64::NAN);
 
-    let z_spread = if market_dirty.is_finite() && market_dirty > 0.0 {
-        solve_z_spread_safeguarded(times, amounts, &base_rates, market_dirty, 1, 1)
+    let z_spread = if has_mkt {
+        let rates_slice: &[f64] = if m <= STACK_CF_CAP {
+            &stack_rates[..m]
+        } else {
+            &heap_rates[..]
+        };
+        solve_z_spread_safeguarded(times, amounts, rates_slice, market_dirty, 1, 1)
             .unwrap_or(f64::NAN)
     } else {
         spread
@@ -339,7 +411,12 @@ fn eval_single_bond(
                 _ => mod_d,
             };
             let cvx = d2 / pv;
-            let dv01_val = -d1 * 1e-4;
+            let scale_100 = if face_value > 0.0 {
+                100.0 / face_value
+            } else {
+                1.0
+            };
+            let dv01_val = -d1 * 1e-4 * scale_100;
             (mac_d, mod_d, cvx, dv01_val)
         } else {
             (0.0, 0.0, 0.0, 0.0)
@@ -350,17 +427,23 @@ fn eval_single_bond(
 
     if let Some(row) = krd_row.as_deref_mut() {
         if curve_dirty > 0.0 && bump > 0.0 {
+            let pvs_slice: &[f64] = if m <= STACK_CF_CAP {
+                &stack_pvs[..m]
+            } else {
+                &heap_pvs[..]
+            };
+            let denom = curve_dirty * bump;
             for (k, slot) in row.iter_mut().enumerate() {
-                let mut p_up = 0.0_f64;
-                let mut p_dn = 0.0_f64;
+                // Skip zero-weight cash flows (~78% of tenors) and use sinh() to avoid catastrophic cancellation
+                let mut diff_sum = 0.0_f64;
                 for j in 0..m {
                     let w = krd_tent_weight(krd_tenors, k, times[j]);
-                    let r_eff = base_rates[j] + spread;
-                    let t = times[j];
-                    p_up += amounts[j] * (-(r_eff + bump * w) * t).exp();
-                    p_dn += amounts[j] * (-(r_eff - bump * w) * t).exp();
+                    if w == 0.0 {
+                        continue;
+                    }
+                    diff_sum += pvs_slice[j] * (bump * w * times[j]).sinh();
                 }
-                *slot = (p_dn - p_up) / (2.0 * curve_dirty * bump);
+                *slot = diff_sum / denom;
             }
         }
     }

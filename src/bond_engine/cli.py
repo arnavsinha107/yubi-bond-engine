@@ -58,24 +58,27 @@ def _load_curve_bundle(
     return curve_spec, proj_spec, fimmda
 
 
-def _load_curve_bundle(
-    path: Path,
-) -> tuple[YieldCurveSpec, YieldCurveSpec | None, FimmdaSpreadMatrix | None]:
-    raw = json.loads(path.read_text(encoding="utf-8"))
-    curve_spec = YieldCurveSpec.model_validate(raw["curve"])
-    proj_spec = (
-        YieldCurveSpec.model_validate(raw["projection_curve"])
-        if "projection_curve" in raw
-        else None
-    )
-    fimmda = FimmdaSpreadMatrix.model_validate(raw["fimmda_spreads"]) if "fimmda_spreads" in raw else None
-    return curve_spec, proj_spec, fimmda
+_CSV_JSON_FIELDS = frozenset(
+    {"step_coupons", "amortization_schedule", "call_schedule", "put_schedule", "floating_terms"}
+)
+
+
+def _clean_csv_row(row: dict[str, Any]) -> dict[str, Any]:
+    cleaned: dict[str, Any] = {}
+    for key, val in row.items():
+        if val is None or (isinstance(val, str) and val.strip() == ""):
+            continue
+        if key in _CSV_JSON_FIELDS and isinstance(val, str):
+            cleaned[key] = json.loads(val)
+        else:
+            cleaned[key] = val
+    return cleaned
 
 
 def _load_bonds(path: Path) -> list[BondTermSheet]:
     if path.suffix.lower() == ".csv":
         df = pl.read_csv(path)
-        return [BondTermSheet.model_validate(row) for row in df.to_dicts()]
+        return [BondTermSheet.model_validate(_clean_csv_row(row)) for row in df.to_dicts()]
     raw = json.loads(path.read_text(encoding="utf-8"))
     items = raw["bonds"] if isinstance(raw, dict) and "bonds" in raw else raw
     return [BondTermSheet.model_validate(item) for item in items]
@@ -369,21 +372,6 @@ def run_all(
     )
     frn_term = next((b for b in bonds if b.floating_terms is not None), bonds[0])
     dual_curve_frn_audit = dual_engine.analyze_dual_curve_frn_basis(frn_term) | {"bond_id": frn_term.bond_id}
-
-    # Dual-Curve OIS/MIBOR FRN Basis Risk Decomposition
-    dual_ois_spec, dual_mibor_spec, _ = _load_curve_bundle(
-        resolved_data_dir / "curves" / "india_ois_mibor_dual.json"
-    )
-    dual_engine = BondPricingEngine(
-        bootstrap_curve(dual_ois_spec),
-        dual_ois_spec.as_of_date,
-        projection_curve=bootstrap_curve(dual_mibor_spec) if dual_mibor_spec else None,
-        fimmda_matrix=fimmda,
-    )
-    frn_term = next((b for b in bonds if b.floating_terms is not None), bonds[0])
-    dual_curve_frn_audit = dual_engine.analyze_dual_curve_frn_basis(frn_term) | {
-        "bond_id": frn_term.bond_id
-    }
 
     # Parallel CSR Benchmark
     bench = _run_throughput_benchmark(engine, val_date, count=bench_count)

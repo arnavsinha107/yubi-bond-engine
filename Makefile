@@ -18,6 +18,7 @@ ui:
 
 lint:
 	uv run --frozen ruff check src tests
+	uv run --frozen mypy src tests
 
 clean:
 	rm -rf artifacts .pytest_cache .ruff_cache .mypy_cache target

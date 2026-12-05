@@ -21,22 +21,168 @@ from bond_engine.domain.models import (
 )
 
 
-def _generate_unadjusted_periods(term: BondTermSheet) -> list[tuple[date, date, date, date]]:
+def _icma_quasi_boundaries(
+    p_start: date,
+    p_end: date,
+    step_months: int,
+    *,
+    is_front: bool,
+    end_of_month: bool,
+) -> list[date]:
+    """Builds notional ICMA Rule 251 quasi-coupon reference boundaries covering [p_start, p_end]."""
+    if is_front:
+        rev = [p_end]
+        k = 1
+        while True:
+            q = add_months(p_end, -k * step_months, end_of_month=end_of_month)
+            rev.append(q)
+            if q <= p_start:
+                break
+            k += 1
+        return list(reversed(rev))
+    fwd = [p_start]
+    k = 1
+    while True:
+        q = add_months(p_start, k * step_months, end_of_month=end_of_month)
+        fwd.append(q)
+        if q >= p_end:
+            break
+        k += 1
+    return fwd
+
+
+def _period_year_fraction(
+    d1: date,
+    d2: date,
+    term: BondTermSheet,
+    *,
+    p_start: date,
+    p_end: date,
+    ref_start: date,
+    ref_end: date,
+    freq: int,
+    step_months: int,
+    is_front: bool,
+    is_long_stub: bool,
+) -> float:
+    if d2 <= d1:
+        return 0.0
+    if term.day_count == DayCountConvention.ACT_ACT_ICMA and is_long_stub:
+        bounds = _icma_quasi_boundaries(
+            p_start,
+            p_end,
+            step_months,
+            is_front=is_front,
+            end_of_month=term.end_of_month,
+        )
+        total = 0.0
+        for q0, q1 in zip(bounds[:-1], bounds[1:], strict=True):
+            seg_start = max(d1, q0)
+            seg_end = min(d2, q1)
+            if seg_end > seg_start:
+                total += year_fraction(
+                    seg_start,
+                    seg_end,
+                    DayCountConvention.ACT_ACT_ICMA,
+                    ref_start=q0,
+                    ref_end=q1,
+                    freq=freq,
+                )
+        return total
+    return year_fraction(
+        d1,
+        d2,
+        term.day_count,
+        ref_start=ref_start,
+        ref_end=ref_end,
+        freq=freq,
+    )
+
+
+def _period_year_fraction_decimal(
+    d1: date,
+    d2: date,
+    term: BondTermSheet,
+    *,
+    p_start: date,
+    p_end: date,
+    ref_start: date,
+    ref_end: date,
+    freq: int,
+    step_months: int,
+    is_front: bool,
+    is_long_stub: bool,
+) -> Decimal:
+    if d2 <= d1:
+        return Decimal("0")
+    if term.day_count == DayCountConvention.ACT_ACT_ICMA and is_long_stub:
+        bounds = _icma_quasi_boundaries(
+            p_start,
+            p_end,
+            step_months,
+            is_front=is_front,
+            end_of_month=term.end_of_month,
+        )
+        total = Decimal("0")
+        for q0, q1 in zip(bounds[:-1], bounds[1:], strict=True):
+            seg_start = max(d1, q0)
+            seg_end = min(d2, q1)
+            if seg_end > seg_start:
+                total += year_fraction_decimal(
+                    seg_start,
+                    seg_end,
+                    DayCountConvention.ACT_ACT_ICMA,
+                    ref_start=q0,
+                    ref_end=q1,
+                    freq=freq,
+                )
+        return total
+    return year_fraction_decimal(
+        d1,
+        d2,
+        term.day_count,
+        ref_start=ref_start,
+        ref_end=ref_end,
+        freq=freq,
+    )
+
+
+def _generate_unadjusted_periods(
+    term: BondTermSheet,
+) -> list[tuple[date, date, date, date, bool, bool]]:
     """
-    Generates `(accrual_start, accrual_end, ref_start, ref_end)` unadjusted regular/stub periods.
+    Generates `(accrual_start, accrual_end, ref_start, ref_end, is_front, is_long_stub)`
+    unadjusted regular/stub periods, supporting `first_coupon_date` and `penultimate_coupon_date`.
     """
     start = term.dated_date or term.issue_date
     end = term.maturity_date
 
     if term.frequency == 0:
-        return [(start, end, start, end)]
+        return [(start, end, start, end, False, False)]
 
     step_months = 12 // term.frequency
+    schedule_dates: list[date]
 
-    # Explicit stub anchor if first_coupon_date or penultimate_coupon_date given
-    if term.first_coupon_date is not None and term.first_coupon_date != end:
+    if (
+        term.first_coupon_date is not None
+        and term.penultimate_coupon_date is not None
+        and term.first_coupon_date <= term.penultimate_coupon_date
+    ):
         dates = [start, term.first_coupon_date]
-        cur = term.first_coupon_date
+        k = 1
+        while True:
+            nxt = add_months(term.first_coupon_date, k * step_months, end_of_month=term.end_of_month)
+            if nxt >= term.penultimate_coupon_date:
+                if dates[-1] != term.penultimate_coupon_date:
+                    dates.append(term.penultimate_coupon_date)
+                break
+            dates.append(nxt)
+            k += 1
+        if dates[-1] != end:
+            dates.append(end)
+        schedule_dates = dates
+    elif term.first_coupon_date is not None and term.first_coupon_date != end:
+        dates = [start, term.first_coupon_date]
         k = 1
         while True:
             nxt = add_months(term.first_coupon_date, k * step_months, end_of_month=term.end_of_month)
@@ -45,7 +191,30 @@ def _generate_unadjusted_periods(term: BondTermSheet) -> list[tuple[date, date, 
                 break
             dates.append(nxt)
             k += 1
-        cur = dates
+        schedule_dates = dates
+    elif term.penultimate_coupon_date is not None:
+        # Anchor regular schedule backward from penultimate_coupon_date, then append maturity back stub
+        rev = [term.penultimate_coupon_date]
+        k = 1
+        while True:
+            prev = add_months(
+                term.penultimate_coupon_date,
+                -k * step_months,
+                end_of_month=term.end_of_month,
+            )
+            if prev <= start:
+                if prev == start:
+                    rev.append(start)
+                elif term.stub_type == StubType.LONG_FRONT and len(rev) >= 2:
+                    rev[-1] = start
+                else:
+                    rev.append(start)
+                break
+            rev.append(prev)
+            k += 1
+        schedule_dates = list(reversed(rev))
+        if schedule_dates[-1] != end:
+            schedule_dates.append(end)
     elif term.stub_type in (StubType.SHORT_BACK, StubType.LONG_BACK):
         # Forward generation from start
         dates = [start]
@@ -61,7 +230,7 @@ def _generate_unadjusted_periods(term: BondTermSheet) -> list[tuple[date, date, 
                 break
             dates.append(nxt)
             k += 1
-        cur = dates
+        schedule_dates = dates
     else:
         # Standard backward generation from maturity
         rev = [end]
@@ -78,30 +247,31 @@ def _generate_unadjusted_periods(term: BondTermSheet) -> list[tuple[date, date, 
                 break
             rev.append(prev)
             k += 1
-        cur = list(reversed(rev))
+        schedule_dates = list(reversed(rev))
 
-    periods: list[tuple[date, date, date, date]] = []
-    for i in range(len(cur) - 1):
-        p_start, p_end = cur[i], cur[i + 1]
+    periods: list[tuple[date, date, date, date, bool, bool]] = []
+    for i in range(len(schedule_dates) - 1):
+        p_start, p_end = schedule_dates[i], schedule_dates[i + 1]
         is_regular = add_months(p_start, step_months, end_of_month=term.end_of_month) == p_end
+        is_front = i == 0
+        is_long_stub = False
         if term.day_count == DayCountConvention.ACT_ACT_SEBI:
             # SEBI annual window ending on coupon/anniversary date for Feb-29 check
             ref_end = p_end
             ref_start = add_months(p_end, -12, end_of_month=term.end_of_month)
         elif is_regular:
             ref_start, ref_end = p_start, p_end
-        elif i == 0:
+        elif is_front:
             # Front stub notional reference period anchored backward from p_end
             ref_end = p_end
             ref_start = add_months(p_end, -step_months, end_of_month=term.end_of_month)
-            if (p_end - p_start) > (ref_end - ref_start):
-                # Long stub: split reference across notional schedule or keep 1 regular ref length
-                ref_start = add_months(p_end, -step_months, end_of_month=term.end_of_month)
+            is_long_stub = p_start < ref_start
         else:
             # Back stub notional reference period anchored forward from p_start
             ref_start = p_start
             ref_end = add_months(p_start, step_months, end_of_month=term.end_of_month)
-        periods.append((p_start, p_end, ref_start, ref_end))
+            is_long_stub = p_end > ref_end
+        periods.append((p_start, p_end, ref_start, ref_end, is_front, is_long_stub))
     return periods
 
 
@@ -129,6 +299,7 @@ def build_cash_flow_schedule(
 
     raw_periods = _generate_unadjusted_periods(term)
     freq = max(term.frequency, 1)
+    step_months = 12 // freq if term.frequency > 0 else 12
 
     # Precompute amortization events mapped to scheduled end dates (or separate events)
     amort_map: dict[date, float] = {}
@@ -147,7 +318,7 @@ def build_cash_flow_schedule(
     ex_dividend_flag = False
 
     n_periods = len(raw_periods)
-    for idx, (u_start, u_end, ref_start, ref_end) in enumerate(raw_periods):
+    for idx, (u_start, u_end, ref_start, ref_end, is_front, is_long_stub) in enumerate(raw_periods):
         is_last = idx == n_periods - 1
         pay_date = adjust_date(
             u_end,
@@ -199,13 +370,18 @@ def build_cash_flow_schedule(
             c_rate = _coupon_rate_for_date(term, acc_start)
 
         dcf = (
-            year_fraction(
+            _period_year_fraction(
                 acc_start,
                 acc_end,
-                term.day_count,
+                term,
+                p_start=acc_start,
+                p_end=acc_end,
                 ref_start=ref_start,
                 ref_end=ref_end,
                 freq=freq,
+                step_months=step_months,
+                is_front=is_front,
+                is_long_stub=is_long_stub,
             )
             if term.frequency > 0
             else 0.0
@@ -220,41 +396,61 @@ def build_cash_flow_schedule(
                 # Ex-dividend: buyer does NOT receive upcoming coupon -> negative accrued
                 is_ex_div = True
                 ex_dividend_flag = True
-                neg_dcf = year_fraction(
+                neg_dcf = _period_year_fraction(
                     settle,
                     acc_end,
-                    term.day_count,
+                    term,
+                    p_start=acc_start,
+                    p_end=acc_end,
                     ref_start=ref_start,
                     ref_end=ref_end,
                     freq=freq,
+                    step_months=step_months,
+                    is_front=is_front,
+                    is_long_stub=is_long_stub,
                 )
-                neg_dcf_dec = year_fraction_decimal(
+                neg_dcf_dec = _period_year_fraction_decimal(
                     settle,
                     acc_end,
-                    term.day_count,
+                    term,
+                    p_start=acc_start,
+                    p_end=acc_end,
                     ref_start=ref_start,
                     ref_end=ref_end,
                     freq=freq,
+                    step_months=step_months,
+                    is_front=is_front,
+                    is_long_stub=is_long_stub,
                 )
                 accrued_float = -outstanding * c_rate * neg_dcf
                 accrued_dec = -Decimal(str(outstanding)) * Decimal(str(c_rate)) * neg_dcf_dec
                 coupon_amt = 0.0
             else:
-                acc_dcf = year_fraction(
+                acc_dcf = _period_year_fraction(
                     acc_start,
                     settle,
-                    term.day_count,
+                    term,
+                    p_start=acc_start,
+                    p_end=acc_end,
                     ref_start=ref_start,
                     ref_end=ref_end,
                     freq=freq,
+                    step_months=step_months,
+                    is_front=is_front,
+                    is_long_stub=is_long_stub,
                 )
-                acc_dcf_dec = year_fraction_decimal(
+                acc_dcf_dec = _period_year_fraction_decimal(
                     acc_start,
                     settle,
-                    term.day_count,
+                    term,
+                    p_start=acc_start,
+                    p_end=acc_end,
                     ref_start=ref_start,
                     ref_end=ref_end,
                     freq=freq,
+                    step_months=step_months,
+                    is_front=is_front,
+                    is_long_stub=is_long_stub,
                 )
                 accrued_float = outstanding * c_rate * acc_dcf
                 accrued_dec = Decimal(str(outstanding)) * Decimal(str(c_rate)) * acc_dcf_dec
@@ -267,26 +463,39 @@ def build_cash_flow_schedule(
             comp_periods = t_comp * 2.0  # semi-annual bond-equivalent yield convention for zeros
         elif term.day_count in (DayCountConvention.ACT_ACT_ICMA, DayCountConvention.ACT_ACT_SEBI):
             if acc_start <= settle < acc_end:
-                rem_frac = year_fraction(
+                rem_frac = _period_year_fraction(
                     settle,
                     acc_end,
-                    term.day_count,
+                    term,
+                    p_start=acc_start,
+                    p_end=acc_end,
                     ref_start=ref_start,
                     ref_end=ref_end,
                     freq=freq,
+                    step_months=step_months,
+                    is_front=is_front,
+                    is_long_stub=is_long_stub,
                 )
-                full_period_dcf = max(dcf, 1e-12)
-                comp_periods = rem_frac / full_period_dcf
+                if term.day_count == DayCountConvention.ACT_ACT_ICMA:
+                    comp_periods = rem_frac * freq
+                else:
+                    full_period_dcf = max(dcf, 1e-12)
+                    comp_periods = rem_frac / full_period_dcf
             elif cash_flows:
                 comp_periods = cash_flows[-1].comp_periods + (dcf * freq if dcf > 0 else 1.0)
             else:
-                t_y = year_fraction(
+                t_y = _period_year_fraction(
                     settle,
                     eff_date,
-                    term.day_count,
+                    term,
+                    p_start=acc_start,
+                    p_end=acc_end,
                     ref_start=ref_start,
                     ref_end=ref_end,
                     freq=freq,
+                    step_months=step_months,
+                    is_front=is_front,
+                    is_long_stub=is_long_stub,
                 )
                 comp_periods = t_y * freq
         else:

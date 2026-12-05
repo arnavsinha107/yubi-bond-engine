@@ -224,3 +224,103 @@ def test_icma_and_zero_coupon_parity_with_quantlib() -> None:
     )
     assert res_zero.accrued_interest == 0.0
     assert res_zero.ytm == pytest.approx(ql_zero_ytm, abs=1e-9)
+
+
+def test_icma_long_front_and_back_stub_parity_with_quantlib() -> None:
+    # 1. Long front stub: 8-month initial period 2026-06-15 -> 2027-02-15 on semi-annual ICMA bond
+    val_front = date(2026, 12, 4)
+    settle_front = date(2026, 12, 7)
+    ql.Settings.instance().evaluationDate = _to_ql_date(val_front)
+    ql_settle_front = _to_ql_date(settle_front)
+
+    curve = bootstrap_curve(
+        YieldCurveSpec(
+            curve_id="FLAT_STUB",
+            as_of_date=val_front,
+            nodes=(
+                CurveNode(tenor_years=0.5, rate=0.07, instrument="zero"),
+                CurveNode(tenor_years=10.0, rate=0.07, instrument="zero"),
+            ),
+        )
+    )
+    engine = BondPricingEngine(curve, val_front)
+
+    long_front = BondTermSheet(
+        bond_id="QL-LONG-FRONT",
+        issue_date=date(2026, 6, 15),
+        first_coupon_date=date(2027, 2, 15),
+        maturity_date=date(2030, 2, 15),
+        coupon_rate=0.08,
+        frequency=2,
+        day_count=DayCountConvention.ACT_ACT_ICMA,
+        business_day_convention=BusinessDayConvention.UNADJUSTED,
+        calendar=CalendarName.WEEKEND_ONLY,
+        settlement_lag_days=1,
+        sebi_scheduled_ytp=False,
+        market_clean_price=101.50,
+    )
+    res_front = engine.price_single(long_front)
+
+    ql_sched_front = ql.Schedule(
+        _to_ql_date(long_front.issue_date),
+        _to_ql_date(long_front.maturity_date),
+        ql.Period(ql.Semiannual),
+        ql.NullCalendar(),
+        ql.Unadjusted,
+        ql.Unadjusted,
+        ql.DateGeneration.Backward,
+        False,
+        _to_ql_date(date(2027, 2, 15)),
+    )
+    ql_dc_front = ql.ActualActual(ql.ActualActual.ISMA, ql_sched_front)
+    ql_bond_front = ql.FixedRateBond(1, 100.0, ql_sched_front, [0.08], ql_dc_front)
+    ql_ytm_front = ql_bond_front.bondYield(
+        ql.BondPrice(101.50, ql.BondPrice.Clean),
+        ql_dc_front,
+        ql.Compounded,
+        ql.Semiannual,
+        ql_settle_front,
+    )
+    assert res_front.accrued_interest == pytest.approx(ql_bond_front.accruedAmount(ql_settle_front), abs=1e-9)
+    assert res_front.ytm == pytest.approx(ql_ytm_front, abs=1e-8)
+
+    # 2. Long back stub anchored by penultimate_coupon_date: 8-month final period 2029-07-15 -> 2030-03-15
+    long_back = BondTermSheet(
+        bond_id="QL-LONG-BACK",
+        issue_date=date(2025, 7, 15),
+        penultimate_coupon_date=date(2029, 7, 15),
+        maturity_date=date(2030, 3, 15),
+        coupon_rate=0.075,
+        frequency=2,
+        day_count=DayCountConvention.ACT_ACT_ICMA,
+        business_day_convention=BusinessDayConvention.UNADJUSTED,
+        calendar=CalendarName.WEEKEND_ONLY,
+        settlement_lag_days=1,
+        sebi_scheduled_ytp=False,
+        market_clean_price=99.25,
+    )
+    res_back = engine.price_single(long_back)
+
+    ql_sched_back = ql.Schedule(
+        _to_ql_date(long_back.issue_date),
+        _to_ql_date(long_back.maturity_date),
+        ql.Period(ql.Semiannual),
+        ql.NullCalendar(),
+        ql.Unadjusted,
+        ql.Unadjusted,
+        ql.DateGeneration.Forward,
+        False,
+        ql.Date(),
+        _to_ql_date(date(2029, 7, 15)),
+    )
+    ql_dc_back = ql.ActualActual(ql.ActualActual.ISMA, ql_sched_back)
+    ql_bond_back = ql.FixedRateBond(1, 100.0, ql_sched_back, [0.075], ql_dc_back)
+    ql_ytm_back = ql_bond_back.bondYield(
+        ql.BondPrice(99.25, ql.BondPrice.Clean),
+        ql_dc_back,
+        ql.Compounded,
+        ql.Semiannual,
+        ql_settle_front,
+    )
+    assert res_back.accrued_interest == pytest.approx(ql_bond_back.accruedAmount(ql_settle_front), abs=1e-9)
+    assert res_back.ytm == pytest.approx(ql_ytm_back, abs=1e-8)

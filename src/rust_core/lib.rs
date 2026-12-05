@@ -56,7 +56,7 @@ fn day_count_fraction_decimal(
     d2: u8,
     ref_y1: i32,
     ref_m1: u8,
-    ref_d1: i32,
+    ref_d1: u8,
     ref_y2: i32,
     ref_m2: u8,
     ref_d2: u8,
@@ -74,7 +74,7 @@ fn day_count_fraction_decimal(
         d2,
         ref_y1,
         ref_m1,
-        ref_d1 as u8,
+        ref_d1,
         ref_y2,
         ref_m2,
         ref_d2,
@@ -133,6 +133,11 @@ fn solve_ytm(
     let t = cf_times.as_slice()?;
     let p = cf_comp_periods.as_slice()?;
     let a = cf_amounts.as_slice()?;
+    if t.len() != a.len() || p.len() != a.len() {
+        return Err(PyValueError::new_err(
+            "cf_times, cf_comp_periods, and cf_amounts must have identical length",
+        ));
+    }
     solve_ytm_safeguarded(t, p, a, target_dirty, freq, compounding_mode, initial_guess)
         .ok_or_else(|| PyValueError::new_err("YTM solver failed to bracket target dirty price"))
 }
@@ -149,6 +154,11 @@ fn solve_z_spread(
     let t = cf_times.as_slice()?;
     let a = cf_amounts.as_slice()?;
     let r = base_zero_rates.as_slice()?;
+    if t.len() != a.len() || r.len() != a.len() {
+        return Err(PyValueError::new_err(
+            "cf_times, cf_amounts, and base_zero_rates must have identical length",
+        ));
+    }
     solve_z_spread_safeguarded(t, a, r, target_dirty, freq, compounding_mode)
         .ok_or_else(|| PyValueError::new_err("Z-spread solver failed to bracket target dirty price"))
 }
@@ -215,6 +225,22 @@ fn price_portfolio_csr<'py>(
     let total_cfs = amounts.len();
     if times.len() != total_cfs || periods.len() != total_cfs {
         return Err(PyValueError::new_err("Cash-flow arrays must have identical length"));
+    }
+    if tenors.len() != zeros.len() {
+        return Err(PyValueError::new_err(
+            "curve_tenors and curve_zeros must have identical length",
+        ));
+    }
+    // Validate CSR offsets are non-negative, non-decreasing, and in bounds before rayon parallel dispatch
+    if offs[0] < 0 {
+        return Err(PyValueError::new_err("CSR offsets must be non-negative"));
+    }
+    for i in 0..n_bonds {
+        if offs[i + 1] < offs[i] || (offs[i + 1] as usize) > total_cfs {
+            return Err(PyValueError::new_err(
+                "CSR offsets must be monotonic and within cash-flow buffer bounds",
+            ));
+        }
     }
 
     let out = py.allow_threads(|| {
@@ -301,24 +327,45 @@ fn price_embedded_option_bond(
     put_prices_t: PyReadonlyArray1<f64>,
     put_strikes: PyReadonlyArray1<f64>,
 ) -> PyResult<(f64, f64, f64, f64, f64, f64, f64, f64)> {
+    let t_s = cf_times.as_slice()?;
+    let a_s = cf_amounts.as_slice()?;
+    let ct_s = curve_tenors.as_slice()?;
+    let cz_s = curve_zeros.as_slice()?;
+    let calt_s = call_prices_t.as_slice()?;
+    let calk_s = call_strikes.as_slice()?;
+    let putt_s = put_prices_t.as_slice()?;
+    let putk_s = put_strikes.as_slice()?;
+    if t_s.len() != a_s.len() {
+        return Err(PyValueError::new_err("cf_times and cf_amounts must have identical length"));
+    }
+    if ct_s.len() != cz_s.len() {
+        return Err(PyValueError::new_err(
+            "curve_tenors and curve_zeros must have identical length",
+        ));
+    }
+    if calt_s.len() != calk_s.len() || putt_s.len() != putk_s.len() {
+        return Err(PyValueError::new_err(
+            "Option schedule times and strikes must have identical length",
+        ));
+    }
     let res = evaluate_embedded_option_bond(
-        cf_times.as_slice()?,
-        cf_amounts.as_slice()?,
+        t_s,
+        a_s,
         maturity_t,
         accrued_at_settlement,
-        curve_tenors.as_slice()?,
-        curve_zeros.as_slice()?,
+        ct_s,
+        cz_s,
         interp_mode,
         sigma,
         steps,
         credit_spread,
         market_clean_price,
         call_start_t,
-        call_prices_t.as_slice()?,
-        call_strikes.as_slice()?,
+        calt_s,
+        calk_s,
         put_start_t,
-        put_prices_t.as_slice()?,
-        put_strikes.as_slice()?,
+        putt_s,
+        putk_s,
     );
     Ok((
         res.option_dirty_price,

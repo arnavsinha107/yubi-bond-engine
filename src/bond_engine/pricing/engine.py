@@ -28,6 +28,23 @@ from bond_engine.schedules.generator import build_cash_flow_schedule
 DEFAULT_KRD_TENORS: tuple[float, ...] = (0.25, 0.5, 1.0, 2.0, 3.0, 5.0, 7.0, 10.0, 30.0)
 
 
+def _neumaier_sum(values: np.ndarray) -> float:
+    """Deterministic Neumaier compensated summation matching the Rust CSR reduction."""
+    total = 0.0
+    comp = 0.0
+    for x in values:
+        xf = float(x)
+        if not np.isfinite(xf):
+            continue
+        t = total + xf
+        if abs(total) >= abs(xf):
+            comp += (total - t) + xf
+        else:
+            comp += (xf - t) + total
+        total = t
+    return total + comp
+
+
 class BondPricingEngine:
     """Dual-path (128-bit Decimal Audit + Lock-free Rust CSR Parallel) Fixed-Income Engine."""
 
@@ -476,21 +493,62 @@ class BondPricingEngine:
     ) -> tuple[pl.DataFrame, float, float]:
         buffers = self.compile_csr_batch(terms)
         out, total_dirty, total_dv01 = self.price_csr_buffers(buffers, compute_krd=compute_krd)
+
+        dirty = out["dirty_price"].copy()
+        clean = out["clean_price"].copy()
+        ytm = out["ytm"].copy()
+        ytw = out["ytm"].copy()
+        z_spread_bps = out["z_spread_bps"].copy()
+        oas_bps = out["z_spread_bps"].copy()
+        mac_dur = out["macaulay_duration"].copy()
+        mod_dur = out["modified_duration"].copy()
+        eff_dur = out["modified_duration"].copy()
+        conv = out["convexity"].copy()
+        eff_conv = out["convexity"].copy()
+        dv01 = out["dv01_per_100"].copy()
+
+        # Route any callable/puttable instruments through the Ho-Lee OAS lattice + YTW path
+        has_options = False
+        for i, term in enumerate(terms):
+            if term.call_schedule or term.put_schedule:
+                has_options = True
+                opt_res = self.price_single(term)
+                dirty[i] = opt_res.dirty_price
+                clean[i] = opt_res.clean_price
+                ytm[i] = opt_res.ytm
+                ytw[i] = opt_res.ytw
+                z_spread_bps[i] = opt_res.z_spread_bps
+                oas_bps[i] = opt_res.oas_bps
+                mac_dur[i] = opt_res.macaulay_duration
+                mod_dur[i] = opt_res.modified_duration
+                eff_dur[i] = opt_res.effective_duration
+                conv[i] = opt_res.convexity
+                eff_conv[i] = opt_res.effective_convexity
+                dv01[i] = opt_res.dv01_per_100
+
+        if has_options:
+            total_dirty = _neumaier_sum(dirty)
+            total_dv01 = _neumaier_sum(dv01)
+
         df = pl.DataFrame(
             {
                 "bond_id": [t.bond_id for t in terms],
                 "issuer": [t.issuer for t in terms],
                 "rating": [t.rating for t in terms],
                 "day_count": [t.day_count.value for t in terms],
-                "dirty_price": out["dirty_price"],
-                "clean_price": out["clean_price"],
+                "dirty_price": dirty,
+                "clean_price": clean,
                 "accrued_interest": buffers["accrued_interests"],
-                "ytm": out["ytm"],
-                "z_spread_bps": out["z_spread_bps"],
-                "macaulay_duration": out["macaulay_duration"],
-                "modified_duration": out["modified_duration"],
-                "convexity": out["convexity"],
-                "dv01_per_100": out["dv01_per_100"],
+                "ytm": ytm,
+                "ytw": ytw,
+                "z_spread_bps": z_spread_bps,
+                "oas_bps": oas_bps,
+                "macaulay_duration": mac_dur,
+                "modified_duration": mod_dur,
+                "effective_duration": eff_dur,
+                "convexity": conv,
+                "effective_convexity": eff_conv,
+                "dv01_per_100": dv01,
             }
         )
         return df, total_dirty, total_dv01
@@ -524,7 +582,8 @@ class BondPricingEngine:
             projection_curve=self.projection_curve,
             fimmda_matrix=self.fimmda_matrix,
         ).price_single(term)
-        discount_dv01 = (disc_dn.dirty_price - disc_up.dirty_price) / (2.0 * bump_bps)
+        scale_100 = 100.0 / term.face_value if term.face_value > 0.0 else 1.0
+        discount_dv01 = ((disc_dn.dirty_price - disc_up.dirty_price) / (2.0 * bump_bps)) * scale_100
 
         proj_up = BondPricingEngine(
             self.curve,
@@ -538,7 +597,7 @@ class BondPricingEngine:
             projection_curve=shift_curve(self.projection_curve, parallel_bps=-bump_bps),
             fimmda_matrix=self.fimmda_matrix,
         ).price_single(term)
-        projection_dv01 = (proj_dn.dirty_price - proj_up.dirty_price) / (2.0 * bump_bps)
+        projection_dv01 = ((proj_dn.dirty_price - proj_up.dirty_price) / (2.0 * bump_bps)) * scale_100
 
         both_up = BondPricingEngine(
             shift_curve(self.curve, parallel_bps=bump_bps),
@@ -552,9 +611,11 @@ class BondPricingEngine:
             projection_curve=shift_curve(self.projection_curve, parallel_bps=-bump_bps),
             fimmda_matrix=self.fimmda_matrix,
         ).price_single(term)
-        net_parallel_dv01 = (both_dn.dirty_price - both_up.dirty_price) / (2.0 * bump_bps)
+        net_parallel_dv01 = ((both_dn.dirty_price - both_up.dirty_price) / (2.0 * bump_bps)) * scale_100
 
-        eff_reset_dur = net_parallel_dv01 / (base.dirty_price * 1e-4) if base.dirty_price > 0 else 0.0
+        eff_reset_dur = (
+            (net_parallel_dv01 / scale_100) / (base.dirty_price * 1e-4) if base.dirty_price > 0 else 0.0
+        )
         return {
             "dirty_price": base.dirty_price,
             "clean_price": base.clean_price,
