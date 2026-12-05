@@ -2,7 +2,7 @@
 **Candidate Name:** Arnav Sinha  
 **Institution & Roll Identifier:** VIT Vellore | 23BKT0028  
 **GitHub Repository Link:** https://github.com/arnavsinha107/yubi-bond-engine  
-**Target Commit Hash:** [PENDING_SHA]
+**Target Commit Hash:** 122f619655eb918101d2460456edabf6eb91e30c
 
 ## 1. Problem Definition
 Institutional fixed-income desks need deterministic pricing across heterogeneous term sheets, day-count conventions, embedded options, and multi-curve regimes while sustaining real-time RFQ quoting and 100k-bond risk sweeps. Naive setups fail twice: `float64` drift breaks settlement parity (`Dirty != Clean + Accrued`), while OO libraries (QuantLib C++/SWIG) suffer global singleton locks, GIL contention, and cache misses. Western libraries also omit **SEBI Master Circular** Indian NCD rules and **Price Elasticity of Demand (PED)**.
